@@ -1,0 +1,46 @@
+name: 檢查新模型
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 每天臺灣時間 09:17
+  workflow_dispatch:
+    inputs:
+      test_notification:
+        description: 只送出一則測試通知
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: watch
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ASSIGNEE: ${{ github.repository_owner }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 測試程式
+        run: python3 -m unittest
+      - name: 送出測試通知
+        if: ${{ inputs.test_notification }}
+        run: python3 watch.py --test-notification
+      - name: 檢查清單
+        if: ${{ !inputs.test_notification }}
+        run: python3 watch.py
+      - name: 儲存清單
+        run: |
+          git add -A data
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "更新模型清單"
+          git push
