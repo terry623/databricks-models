@@ -46,9 +46,10 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(models["system.ai.gemini-helium"]["title"], "Google Gemini Helium")
         self.assertTrue(models["system.ai.gemini-helium"]["url"].endswith("#gemini-helium"))
 
-    def test_first_run_is_silent_then_notifies_once(self):
+    def test_first_run_then_notifies_once(self):
         self.run_check(page(12))
-        self.assertEqual(self.issues, [])
+        self.assertEqual([i[2] for i in self.issues], ["watch-started"])
+        self.issues.clear()
         self.run_check(page(12, HELIUM))
         self.assertEqual(len(self.issues), 1)
         self.assertIn("Google Gemini Helium", self.issues[0][0])
@@ -59,6 +60,7 @@ class WatchTest(unittest.TestCase):
 
     def test_no_duplicate_when_state_was_not_saved(self):
         self.run_check(page(12))
+        self.issues.clear()
         self.existing = [{"number": 1, "body": "`system.ai.gemini-helium`"}]
         self.run_check(page(12, HELIUM))
         self.assertEqual(self.issues, [])
@@ -74,6 +76,7 @@ class WatchTest(unittest.TestCase):
 
     def test_bad_feed_still_notifies(self):
         self.run_check(page(12))
+        self.issues.clear()
         self.run_check(page(12, HELIUM), feed="not xml")
         self.assertEqual(len(self.issues), 1)
 

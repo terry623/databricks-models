@@ -110,7 +110,11 @@ def check():
     print(f"目前 {len(current)} 個模型，未見過 {len(new)} 個")
 
     if not seen:
-        print("第一次執行，只建立初始清單，不通知")
+        create_issue(
+            "開始監看 Databricks 新模型",
+            f"已建立初始清單，共 {len(current)} 個模型。之後有新模型會另外開 Issue 通知你，這則可以直接關閉。",
+            "watch-started",
+        )
     elif new:
         # 上次若開了 Issue 卻沒存到清單，避免重複通知
         notified = {n for i in list_issues(LABEL_NEW, "all") for n in SERVICE.findall(i["body"])}
