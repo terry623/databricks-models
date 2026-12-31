@@ -103,11 +103,14 @@ def create_issue(title, body, label):
 
 def check():
     state = json.loads(STATE.read_text()) if STATE.exists() else {"last_count": 0, "seen": []}
-    current = parse_models(fetch(DOCS + ".md"))
+    markdown = fetch(DOCS + ".md")
+    current = parse_models(markdown)
     validate(current, state["last_count"])
     seen = set(state["seen"])
     new = {k: v for k, v in current.items() if k not in seen}
     print(f"目前 {len(current)} 個模型，未見過 {len(new)} 個")
+    if other := set(SERVICE.findall(markdown)) - set(current):
+        print(f"頁面提到但不是模型名稱欄位的項目：{sorted(other)}")
 
     if not seen:
         create_issue(
