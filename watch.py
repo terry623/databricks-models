@@ -1,4 +1,4 @@
-"""比對 Databricks 官方支援模型清單，有新模型就開 GitHub Issue。只用標準函式庫與 gh CLI。"""
+"""檢查 Databricks Unity Gateway 更新紀錄，有新模型就開 GitHub Issue。只用標準函式庫與 gh CLI。"""
 import argparse
 import json
 import os
@@ -6,20 +6,24 @@ import re
 import subprocess
 import sys
 import urllib.request
-import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
-DOCS = "https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models"
-FEED = "https://docs.databricks.com/aws/en/feed.xml"
-RELEASE_NOTES = "https://docs.databricks.com/aws/en/release-notes/unity-gateway/"
-STATE = Path(__file__).parent / "data" / "models.json"
-MIN_MODELS = 10  # 少於這個數量視為頁面格式改變
-MIN_RATIO = 0.6  # 比上次的清單少超過四成也視為異常
+PAGE = "https://docs.databricks.com/aws/en/release-notes/unity-gateway/"
+STATE = Path(__file__).parent / "data" / "announcements.json"
 LABEL_NEW = "new-model"
 LABEL_ERROR = "watch-error"
+LABEL_START = "watch-started"
 
-NAME_LINE = re.compile(r"Model service name\W*?(system\.ai\.[\w.-]*\w)", re.I)
+# 例如「X is now available on Unity Gateway」「X on Unity Gateway」「X now available as a Databricks-hosted model」
+MODEL_TITLE = re.compile(
+    r"^(?P<name>.+?)(?: (?:is|are))?(?: now)?(?: available)? (?:on Unity Gateway|as a Databricks-hosted model)$", re.I
+)
+# 標題寫法不同時，改看內文是否說明這是可以呼叫的模型
+MODEL_BODY = re.compile(r"access (?:this|these) models? (?:using|through|via) (?:the )?\W*Foundation Model APIs", re.I)
+DATE = re.compile(r"\b((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})\b")
 SERVICE = re.compile(r"system\.ai\.[\w.-]*\w")
+KEY_MARK = re.compile(r"<!-- key: (.*?) -->")
 
 
 def fetch(url):
@@ -28,58 +32,56 @@ def fetch(url):
         return res.read().decode("utf-8")
 
 
-def parse_models(markdown):
-    """回傳 {模型服務名稱: {title, url}}。"""
-    models = {}
-    for section in re.split(r"(?m)^(?=#{2,4} )", markdown):
-        heading = section.split("\n", 1)[0].lstrip("# ")
-        anchor = re.search(r'id="([^"]+)"', heading)
-        title = re.sub(r"<[^>]+>", "", heading).strip()
-        url = f"{DOCS}#{anchor.group(1)}" if anchor else DOCS
-        for name in NAME_LINE.findall(section):
-            models.setdefault(name, {"title": title or name, "url": url})
-    return models
-
-
-def validate(current, previous):
-    if len(current) < MIN_MODELS:
-        raise ValueError(f"只解析到 {len(current)} 個模型，官方頁面格式可能改了")
-    if previous and len(current) < previous * MIN_RATIO:
-        raise ValueError(f"模型數量從 {previous} 掉到 {len(current)}，可能沒有抓完整")
-
-
 def normalize(text):
     return re.sub(r"[^a-z0-9.]+", " ", text.lower()).strip()
 
 
-def find_announcement(title, feed_xml):
-    """在 RSS 找對應公告，回傳 (日期, 連結)；找不到回傳 None。"""
-    pattern = re.compile(re.escape(normalize(title)) + r" (is|are|now|on)\b")
-    for item in ET.fromstring(feed_xml).iter("item"):
-        if pattern.match(normalize(item.findtext("title", ""))):
-            return item.findtext("pubDate", "")[:16].strip(), item.findtext("link", "")
-    return None
+def slug(title):
+    return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", title.lower()))
 
 
-def issue_text(new, feed_xml):
-    names = [m["title"] for m in new.values()]
+def parse_entries(markdown):
+    """回傳每則更新：{title, date, url, services, model, key}；不是新模型時 model 與 key 為 None。"""
+    entries = []
+    for section in re.split(r"(?m)^(?=### )", markdown)[1:]:
+        heading, _, body = section.partition("\n")
+        title = re.sub(r"<[^>]+>|`", "", heading[4:]).strip()
+        date = DATE.search(body)
+        if not date:
+            continue
+        match = MODEL_TITLE.match(title)
+        model = match["name"] if match else title if MODEL_BODY.search(body) else None
+        entries.append({
+            "title": title,
+            "date": datetime.strptime(date[1], "%B %d, %Y").strftime("%Y-%m-%d"),
+            "url": f"{PAGE}#{slug(title)}",
+            "services": sorted(set(SERVICE.findall(body))),
+            "model": model,
+            "key": normalize(model) if model else None,
+        })
+    return entries
+
+
+def validate(entries):
+    # 不比較數量變化：跨年時官方可能換新頁，舊公告會整批消失
+    if not entries:
+        raise ValueError("更新紀錄頁解析不到任何公告，官方頁面格式可能改了")
+    if len(entries) >= 20 and not any(e["model"] for e in entries):
+        raise ValueError(f"{len(entries)} 則公告裡沒有任何新模型，標題寫法可能改了")
+
+
+def issue_text(new):
+    names = [e["model"] for e in new]
     title = f"新模型上架：{'、'.join(names[:3])}"
     if len(names) > 3:
-        title += f" 等 {len(names)} 個"
-    lines = ["Databricks Unity Gateway 的支援清單出現新模型：", ""]
-    for name, model in new.items():
-        lines += [f"### {model['title']}", f"- 模型名稱：`{name}`", f"- [官方說明]({model['url']})"]
-        found = None
-        try:
-            found = find_announcement(model["title"], feed_xml) if feed_xml else None
-        except ET.ParseError:
-            pass
-        if found:
-            lines.append(f"- [上架公告]({found[1]})（{found[0]}）")
-        else:
-            lines.append(f"- 找不到對應公告，可查看[更新紀錄]({RELEASE_NOTES})")
-        lines.append("")
-    lines.append("文件有列出不代表你所在的區域已經能用，請以官方說明為準。")
+        title += f" 等 {len(names)} 則"
+    lines = ["Databricks Unity Gateway 更新紀錄出現新模型：", ""]
+    for e in new:
+        lines += [f"### {e['model']}", f"- 公告日期：{e['date']}"]
+        if e["services"]:
+            lines.append("- 公告提到的模型名稱：" + "、".join(f"`{s}`" for s in e["services"]))
+        lines += [f"- [官方公告]({e['url']})", f"<!-- key: {e['key']} -->", ""]
+    lines.append("官方會分批開放，你的帳號可能要等一週以上才能使用。")
     return title[:250], "\n".join(lines)
 
 
@@ -102,39 +104,33 @@ def create_issue(title, body, label):
 
 
 def check():
-    state = json.loads(STATE.read_text()) if STATE.exists() else {"last_count": 0, "seen": []}
-    markdown = fetch(DOCS + ".md")
-    current = parse_models(markdown)
-    validate(current, state["last_count"])
-    seen = set(state["seen"])
-    new = {k: v for k, v in current.items() if k not in seen}
-    print(f"目前 {len(current)} 個模型，未見過 {len(new)} 個")
-    if other := set(SERVICE.findall(markdown)) - set(current):
-        print(f"頁面提到但不是模型名稱欄位的項目：{sorted(other)}")
+    seen = set(json.loads(STATE.read_text())["seen"]) if STATE.exists() else set()
+    entries = parse_entries(fetch(PAGE + "index.md"))
+    validate(entries)
+    for e in entries:
+        print(f"{'[模型]' if e['model'] else '[略過]'} {e['date']} {e['model'] or e['title']}")
+    models = {e["key"]: e for e in entries if e["model"]}
+    new = {k: e for k, e in models.items() if k not in seen}
+    print(f"共 {len(entries)} 則公告，{len(models)} 則是新模型，未見過 {len(new)} 則")
 
     if not seen:
-        create_issue(
-            "開始監看 Databricks 新模型",
-            f"已建立初始清單，共 {len(current)} 個模型。之後有新模型會另外開 Issue 通知你，這則可以直接關閉。",
-            "watch-started",
-        )
+        if not list_issues(LABEL_START, "all"):
+            create_issue(
+                "開始監看 Databricks 新模型",
+                f"已記錄現有的 {len(models)} 則新模型公告。之後有新模型會另外開 Issue 通知你，這則可以直接關閉。",
+                LABEL_START,
+            )
     elif new:
-        # 上次若開了 Issue 卻沒存到清單，避免重複通知
-        notified = {n for i in list_issues(LABEL_NEW, "all") for n in SERVICE.findall(i["body"])}
-        pending = {k: v for k, v in new.items() if k not in notified}
+        # 上次若開了 Issue 卻沒存到紀錄，避免重複通知
+        notified = {k for i in list_issues(LABEL_NEW, "all") for k in KEY_MARK.findall(i["body"])}
+        pending = [e for k, e in new.items() if k not in notified]
         if pending:
-            try:
-                feed = fetch(FEED)
-            except OSError as err:
-                print(f"RSS 抓取失敗，略過公告連結：{err}")
-                feed = ""
-            create_issue(*issue_text(pending, feed), LABEL_NEW)
+            create_issue(*issue_text(pending), LABEL_NEW)
 
-    # seen 只增不減：模型暫時消失又出現時不會重複通知
-    result = {"last_count": len(current), "seen": sorted(seen | set(current))}
-    if result != state:
+    # seen 只增不減：公告移到別頁或暫時消失時不會重複通知
+    if new:
         STATE.parent.mkdir(exist_ok=True)
-        STATE.write_text(json.dumps(result, indent=2) + "\n")
+        STATE.write_text(json.dumps({"seen": sorted(seen | set(models))}, indent=2) + "\n")
 
 
 def report_error(err):

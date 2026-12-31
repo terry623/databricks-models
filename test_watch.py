@@ -7,82 +7,117 @@ from unittest import mock
 import watch
 
 
-def page(n, extra=""):
-    return "# Title\n" + "".join(
-        f'### <a id="m-{i}" />Model {i}\n* **Model service name**: `system.ai.m-{i}`\n'
-        f"Use the model service name `system.ai.m-{i}` in your requests\n" for i in range(n)
-    ) + "A hosted `system.ai` model service does not identify your checkpoint.\n" + extra
+def entry(title, body="Details.", date="December 1, 2026"):
+    return f'### {title}\n\n**{date}**\n\n{body}\n\n'
 
 
-HELIUM = '### <a id="gemini-helium" />Google Gemini Helium\n* **Model service name**: `system.ai.gemini-helium`\n'
-FEED = """<rss><channel>
-<item><title>DeepSeek V4.1 Flash 1214 Fast on Unity Gateway</title><link>https://x/fast</link><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate></item>
-<item><title>Google Gemini Helium is now available on Unity Gateway</title><link>https://x/helium</link><pubDate>Sat, 19 Dec 2026 00:00:00 GMT</pubDate></item>
-</channel></rss>"""
+BASE = "# Unity Gateway release notes\n\n## December 2026\n\n" + entry(
+    "Zhipu AI GLM 5.4 is now available on Unity Gateway") + entry("Request-level cost tracking (Beta)")
+HELIUM = entry("Google Gemini Helium is now available on Unity Gateway",
+               "Use `system.ai.gemini-helium`.", "December 19, 2026")
 
 
-class WatchTest(unittest.TestCase):
+class ClassifyTest(unittest.TestCase):
+    def model(self, title, body="Details."):
+        return watch.parse_entries(entry(title, body))[0]["model"]
+
+    def test_models(self):
+        for title, name in {
+            "Google Gemini Helium is now available on Unity Gateway": "Google Gemini Helium",
+            "DeepSeek V4.1 Flash 1214 Fast on Unity Gateway": "DeepSeek V4.1 Flash 1214 Fast",
+            "DeepSeek V4.1 Flash (1214) is now available on Unity Gateway": "DeepSeek V4.1 Flash (1214)",
+            "OpenAI GPT-6.2 Astra and Sol are now available on Unity Gateway": "OpenAI GPT-6.2 Astra and Sol",
+            "Google Gemini 3.8 Flash now available as a Databricks-hosted model": "Google Gemini 3.8 Flash",
+        }.items():
+            self.assertEqual(self.model(title), name)
+
+    def test_not_models(self):
+        for title in (
+            "Request-level cost tracking (Beta)",
+            "TypeSafe AI Jev 1.14.0 is now a legacy model",
+            "GPT, Gemini, GLM, Kimi, and DeepSeek models support the Anthropic Messages API",
+            "Bring your own ChatGPT subscription to Codex with Unity Gateway",
+            "Connect coding agents to Unity Gateway with the `ug` CLI",
+            "Unity Gateway is now generally available",
+            "Unity Gateway supports Amazon Bedrock Mantle",
+            "Consumer access to query Unity Gateway services is generally available",
+        ):
+            self.assertIsNone(self.model(title), title)
+
+    def test_unusual_title_uses_body(self):
+        body = "You can access this model using [Foundation Model APIs](/x)."
+        self.assertEqual(self.model("Introducing Foo 9", body), "Introducing Foo 9")
+
+    def test_link_and_date(self):
+        e = watch.parse_entries(entry('<a id="x" />TypeSafe AI Jev 1.16.0 is now available on Unity Gateway'))[0]
+        self.assertEqual(e["url"], watch.PAGE + "#typesafe-ai-jev-1160-is-now-available-on-unity-gateway")
+        self.assertEqual(e["date"], "2026-12-01")
+
+
+class CheckTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.state = Path(tmp.name) / "data" / "models.json"
+        self.state = Path(tmp.name) / "data" / "announcements.json"
         self.issues = []
         self.existing = []
         for p in (
             mock.patch.object(watch, "STATE", self.state),
             mock.patch.object(watch, "create_issue", lambda *a: self.issues.append(a)),
             mock.patch.object(watch, "list_issues", lambda *a: self.existing),
+            mock.patch("builtins.print"),
         ):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_check(self, markdown, feed=FEED):
-        with mock.patch.object(watch, "fetch", lambda url: feed if url == watch.FEED else markdown):
+    def run_check(self, markdown):
+        with mock.patch.object(watch, "fetch", lambda url: markdown):
             watch.check()
 
-    def test_parse(self):
-        models = watch.parse_models(page(2, HELIUM))
-        self.assertEqual(set(models), {"system.ai.m-0", "system.ai.m-1", "system.ai.gemini-helium"})
-        self.assertEqual(models["system.ai.gemini-helium"]["title"], "Google Gemini Helium")
-        self.assertTrue(models["system.ai.gemini-helium"]["url"].endswith("#gemini-helium"))
-
-    def test_first_run_then_notifies_once(self):
-        self.run_check(page(12))
-        self.assertEqual([i[2] for i in self.issues], ["watch-started"])
+    def start(self):
+        self.run_check(BASE)
+        self.assertEqual([i[2] for i in self.issues], [watch.LABEL_START])
         self.issues.clear()
-        self.run_check(page(12, HELIUM))
+
+    def test_notifies_once(self):
+        self.start()
+        self.run_check(HELIUM + BASE)
         self.assertEqual(len(self.issues), 1)
-        self.assertIn("Google Gemini Helium", self.issues[0][0])
-        self.assertIn("https://x/helium", self.issues[0][1])
-        self.run_check(page(12))
-        self.run_check(page(12, HELIUM))
+        title, body, _ = self.issues[0]
+        self.assertEqual(title, "新模型上架：Google Gemini Helium")
+        self.assertIn("2026-12-19", body)
+        self.assertIn("`system.ai.gemini-helium`", body)
+        self.run_check(BASE)
+        self.run_check(HELIUM + BASE)
         self.assertEqual(len(self.issues), 1)
+
+    def test_feature_entry_is_silent(self):
+        self.start()
+        self.run_check(entry("New dashboard (Beta)") + BASE)
+        self.assertEqual(self.issues, [])
 
     def test_no_duplicate_when_state_was_not_saved(self):
-        self.run_check(page(12))
-        self.issues.clear()
-        self.existing = [{"number": 1, "body": "`system.ai.gemini-helium`"}]
-        self.run_check(page(12, HELIUM))
-        self.assertEqual(self.issues, [])
-        self.assertIn("system.ai.gemini-helium", json.loads(self.state.read_text())["seen"])
-
-    def test_broken_page_keeps_state(self):
-        self.run_check(page(30))
+        self.start()
         before = self.state.read_text()
-        for bad in ("", page(11)):
+        self.run_check(HELIUM + BASE)
+        self.existing = [{"number": 1, "body": self.issues[0][1]}]
+        self.state.write_text(before)
+        self.run_check(HELIUM + BASE)
+        self.assertEqual(len(self.issues), 1)
+        self.assertIn("google gemini helium", json.loads(self.state.read_text())["seen"])
+
+    def test_new_year_page_without_old_entries(self):
+        self.start()
+        self.run_check(HELIUM)
+        self.assertEqual(len(self.issues), 1)
+
+    def test_broken_page(self):
+        self.start()
+        before = self.state.read_text()
+        for bad in ("", "<html></html>", entry("Feature (Beta)") * 20):
             with self.assertRaises(ValueError):
                 self.run_check(bad)
         self.assertEqual(self.state.read_text(), before)
-
-    def test_bad_feed_still_notifies(self):
-        self.run_check(page(12))
-        self.issues.clear()
-        self.run_check(page(12, HELIUM), feed="not xml")
-        self.assertEqual(len(self.issues), 1)
-
-    def test_announcement_does_not_match_longer_name(self):
-        self.assertIsNone(watch.find_announcement("DeepSeek V4.1 Flash", FEED))
-        self.assertEqual(watch.find_announcement("DeepSeek V4.1 Flash 1214 Fast", FEED)[1], "https://x/fast")
 
     def test_error_issue_not_repeated(self):
         watch.report_error(ValueError("x"))
