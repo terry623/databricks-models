@@ -5,7 +5,7 @@ on:
     - cron: "17 1 * * *" # 每天臺灣時間 09:17
   push: # 程式有更新時也檢查一次
     branches: [main]
-    paths: [watch.py, .github/workflows/watch.yml]
+    paths: [watch.py, data/announcements.json, .github/workflows/watch.yml]
   workflow_dispatch:
     inputs:
       test_notification:
