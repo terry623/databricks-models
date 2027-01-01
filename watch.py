@@ -1,4 +1,4 @@
-"""檢查 Databricks Unity Gateway 更新紀錄，有新模型就開 GitHub Issue。只用標準函式庫與 gh CLI。"""
+"""檢查 Databricks Unity Gateway 更新紀錄，有新模型就發到 Teams channel 或開 GitHub Issue。只用標準函式庫與 gh CLI。"""
 import argparse
 import json
 import os
@@ -11,6 +11,7 @@ from pathlib import Path
 
 PAGE = "https://docs.databricks.com/aws/en/release-notes/unity-gateway/"
 STATE = Path(__file__).parent / "data" / "announcements.json"
+TEAMS_BATCH = 20  # Teams 訊息上限 28 KB，一張卡最多放這麼多模型
 LABEL_NEW = "new-model"
 LABEL_ERROR = "watch-error"
 LABEL_START = "watch-started"
@@ -101,6 +102,64 @@ def create_issue(title, body, label):
              "--assignee", os.environ["ASSIGNEE"], stdin=body))
 
 
+def text_block(text, **options):
+    return {"type": "TextBlock", "text": text, "wrap": True, **options}
+
+
+def teams_row(e):
+    return {
+        "type": "Container", "separator": True, "spacing": "Medium",
+        "selectAction": {"type": "Action.OpenUrl", "title": f"開啟 {e['model']} 官方公告", "url": e["url"]},
+        "items": [{"type": "ColumnSet", "columns": [
+            {"type": "Column", "width": "stretch", "items": [
+                text_block(e["model"], weight="Bolder"),
+                text_block(f"公告日期 {e['date']}", isSubtle=True, size="Small", spacing="None"),
+            ]},
+            {"type": "Column", "width": "auto", "verticalContentAlignment": "Center",
+             "items": [{"type": "TextBlock", "text": "公告 ›", "color": "Accent"}]},
+        ]}],
+    }
+
+
+def teams_message(new):
+    card = {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "type": "AdaptiveCard",
+        "version": "1.5",
+        "body": [
+            text_block("Databricks Unity Gateway", isSubtle=True, size="Small"),
+            text_block(f"新模型上架：{len(new)} 個", size="Large", weight="Bolder", spacing="None"),
+            *map(teams_row, new),
+            text_block("官方會分批開放，可能要等一週以上才能使用。",
+                       isSubtle=True, size="Small", separator=True, spacing="Medium"),
+        ],
+        "actions": [{"type": "Action.OpenUrl", "title": "查看全部更新紀錄", "url": PAGE}],
+    }
+    return {"type": "message", "attachments": [
+        {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}
+
+
+def send_teams(webhook, new):
+    for i in range(0, len(new), TEAMS_BATCH):
+        data = json.dumps(teams_message(new[i:i + TEAMS_BATCH]), ensure_ascii=False).encode()
+        try:
+            req = urllib.request.Request(webhook, data=data, headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=60).close()
+        except Exception as err:
+            # 錯誤會寫進 Issue，原始訊息可能含有 webhook 網址，只留類型與狀態碼
+            detail = getattr(err, "code", None) or type(err).__name__
+            raise RuntimeError(f"Teams 發送失敗（{detail}）") from None
+
+
+def notify(new):
+    """有設定 TEAMS_WEBHOOK_URL 就發到 Teams，否則開 Issue。"""
+    webhook = os.environ.get("TEAMS_WEBHOOK_URL", "").strip()
+    if webhook:
+        send_teams(webhook, new)
+    else:
+        create_issue(*issue_text(new), LABEL_NEW)
+
+
 def check():
     seen = set(json.loads(STATE.read_text())["seen"]) if STATE.exists() else set()
     entries = parse_entries(fetch(PAGE + "index.md"))
@@ -123,7 +182,7 @@ def check():
         notified = {k for i in list_issues(LABEL_NEW, "all") for k in KEY_MARK.findall(i["body"])}
         pending = [e for k, e in new.items() if k not in notified]
         if pending:
-            create_issue(*issue_text(pending), LABEL_NEW)
+            notify(pending)
 
     # seen 只增不減：公告移到別頁或暫時消失時不會重複通知
     if new:
@@ -145,6 +204,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--test-notification", action="store_true")
     if parser.parse_args().test_notification:
+        webhook = os.environ.get("TEAMS_WEBHOOK_URL", "").strip()
+        if webhook:
+            send_teams(webhook, [{"model": "測試通知（不是真的新模型）", "date": f"{datetime.now():%Y-%m-%d}", "url": PAGE}])
+            return
         create_issue("測試通知", "收到這則代表通知設定正常，可以直接關閉。", "test")
         return
     try:
