@@ -35,13 +35,9 @@ jobs:
         run: python3 -m unittest
       - name: 送出測試通知
         if: ${{ inputs.test_notification }}
-        env:
-          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: python3 watch.py --test-notification
       - name: 檢查更新紀錄
         if: ${{ !inputs.test_notification }}
-        env:
-          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: python3 watch.py
       - name: 儲存紀錄
         run: |

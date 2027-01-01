@@ -66,7 +66,6 @@ class CheckTest(unittest.TestCase):
             mock.patch.object(watch, "create_issue", lambda *a: self.issues.append(a)),
             mock.patch.object(watch, "list_issues", lambda *a: self.existing),
             mock.patch("builtins.print"),
-            mock.patch.dict("os.environ", {"TEAMS_WEBHOOK_URL": ""}),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -125,35 +124,6 @@ class CheckTest(unittest.TestCase):
         self.existing = [{"number": 1, "body": ""}]
         watch.report_error(ValueError("x"))
         self.assertEqual(len(self.issues), 1)
-
-    def test_teams_replaces_issue(self):
-        self.start()
-        with mock.patch.dict("os.environ", {"TEAMS_WEBHOOK_URL": "https://example.com/hook"}), \
-                mock.patch("urllib.request.urlopen") as urlopen:
-            self.run_check(HELIUM + BASE)
-            self.run_check(HELIUM + BASE)
-        self.assertEqual(self.issues, [])
-        urlopen.assert_called_once()
-        req = urlopen.call_args[0][0]
-        self.assertEqual(req.full_url, "https://example.com/hook")
-        card = json.loads(req.data)["attachments"][0]["content"]
-        self.assertEqual(card["body"][1]["text"], "新模型上架：1 個")
-        self.assertEqual(card["body"][2]["selectAction"]["url"],
-                         watch.PAGE + "#google-gemini-helium-is-now-available-on-unity-gateway")
-
-    def test_teams_failure_retries_next_time_and_hides_url(self):
-        self.start()
-        before = self.state.read_text()
-        with mock.patch.dict("os.environ", {"TEAMS_WEBHOOK_URL": "bad-url?sig=secret"}):
-            with self.assertRaises(RuntimeError) as caught:
-                self.run_check(HELIUM + BASE)
-        self.assertNotIn("secret", str(caught.exception))
-        self.assertEqual(self.state.read_text(), before)
-
-    def test_teams_batch_fits_size_limit(self):
-        e = {"model": "M" * 80, "date": "2026-12-19", "url": watch.PAGE + "#" + "m" * 120}
-        size = len(json.dumps(watch.teams_message([e] * watch.TEAMS_BATCH), ensure_ascii=False).encode())
-        self.assertLess(size, 28 * 1024)
 
 
 if __name__ == "__main__":

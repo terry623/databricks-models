@@ -8,13 +8,6 @@
 - 看過的新模型公告記在 `data/announcements.json`。
 - 抓取失敗或頁面格式改變時，會開「模型檢查失敗」的 Issue。
 
-## 改發到 Teams channel
-
-1. 在 Teams 的 Workflows 用「Send webhook alerts to a channel」範本建立流程，觸發權限選「Anyone」，複製產生的網址。
-2. 到 repo 的 Settings → Secrets and variables → Actions，新增名為 `TEAMS_WEBHOOK_URL` 的 secret，貼上網址。拿到網址的人都能發訊息，不要寫進程式。
-
-設定後，新模型改用 Adaptive Card 發到 Teams，不再開 Issue；「模型檢查失敗」仍然開 Issue。沒設定時維持開 Issue。
-
 ## 手動執行
 
 到 Actions 的「檢查新模型」按 Run workflow。勾選「只送出一則測試通知」可以確認通知是否正常。
