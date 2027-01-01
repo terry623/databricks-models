@@ -19,8 +19,6 @@ LABEL_START = "watch-started"
 MODEL_TITLE = re.compile(
     r"^(?P<name>.+?)(?: (?:is|are))?(?: now)?(?: available)? (?:on Unity Gateway|as a Databricks-hosted model)$", re.I
 )
-# 標題寫法不同時，改看內文是否說明這是可以呼叫的模型
-MODEL_BODY = re.compile(r"access (?:this|these) models? (?:using|through|via) (?:the )?\W*Foundation Model APIs", re.I)
 DATE = re.compile(r"\b((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})\b")
 SERVICE = re.compile(r"system\.ai\.[\w.-]*\w")
 KEY_MARK = re.compile(r"<!-- key: (.*?) -->")
@@ -50,7 +48,7 @@ def parse_entries(markdown):
         if not date:
             continue
         match = MODEL_TITLE.match(title)
-        model = match["name"] if match else title if MODEL_BODY.search(body) else None
+        model = match["name"] if match else None
         entries.append({
             "title": title,
             "date": datetime.strptime(date[1], "%B %d, %Y").strftime("%Y-%m-%d"),

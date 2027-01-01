@@ -44,9 +44,9 @@ class ClassifyTest(unittest.TestCase):
         ):
             self.assertIsNone(self.model(title), title)
 
-    def test_unusual_title_uses_body(self):
+    def test_body_is_ignored(self):
         body = "You can access this model using [Foundation Model APIs](/x)."
-        self.assertEqual(self.model("Introducing Foo 9", body), "Introducing Foo 9")
+        self.assertIsNone(self.model("Introducing Foo 9", body))
 
     def test_link_and_date(self):
         e = watch.parse_entries(entry('<a id="x" />TypeSafe AI Jev 1.16.0 is now available on Unity Gateway'))[0]
